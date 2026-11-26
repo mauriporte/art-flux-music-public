@@ -1,5 +1,6 @@
-// flux-listener: hears only Spotify (Windows process loopback on Spotify.exe's process tree), turns it into
-// bass / mid / treble / loudness levels 60 times a second and broadcasts them on the LAN for every Flux client.
+// flux-listener: on Windows hears only Spotify (process loopback on Spotify.exe's process tree), on Linux whatever the
+// default output plays (its PipeWire/PulseAudio monitor, through parec); turns it into bass / mid / treble / loudness
+// levels 60 times a second and broadcasts them on the LAN for every Flux client.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use rustfft::{num_complex::Complex, Fft, FftPlanner};
@@ -51,6 +52,59 @@ impl Analyzer {
         }
         self.env
     }
+}
+
+/// Mono samples in, levels out: one set per HOP while there is sound, none after a second of silence.
+pub struct Feeder {
+    analyzer: Analyzer,
+    mono: VecDeque<f32>,
+    pending: usize,
+    hop_sq: f32,
+    last_sound: Instant,
+}
+
+impl Feeder {
+    pub fn new() -> Self {
+        let mono = VecDeque::from(vec![0.0; FFT_SIZE]);
+        Feeder { analyzer: Analyzer::new(), mono, pending: 0, hop_sq: 0.0, last_sound: Instant::now() - Duration::from_secs(10) }
+    }
+
+    pub fn push(&mut self, s: f32) -> Option<[f32; 4]> {
+        self.mono.pop_front();
+        self.mono.push_back(s);
+        self.hop_sq += s * s;
+        self.pending += 1;
+        if self.pending < HOP {
+            return None;
+        }
+        let rms = (self.hop_sq / HOP as f32).sqrt();
+        (self.pending, self.hop_sq) = (0, 0.0);
+        if rms > 1e-4 {
+            self.last_sound = Instant::now();
+        }
+        let levels = self.analyzer.levels(self.mono.make_contiguous(), rms);
+        // Paused or silent for a second: stop sending, so the clients ease back to calm Flux.
+        (self.last_sound.elapsed() < Duration::from_secs(1)).then_some(levels)
+    }
+}
+
+fn send(sock: &UdpSocket, targets: &[String], levels: [f32; 4], last_print: &mut Instant) {
+    let mut pkt = MAGIC.to_vec();
+    levels.iter().for_each(|l| pkt.extend_from_slice(&l.to_le_bytes()));
+    for t in targets {
+        let _ = sock.send_to(&pkt, t);
+    }
+    if last_print.elapsed() > Duration::from_secs(1) {
+        *last_print = Instant::now();
+        eprintln!("bass {:.2} mid {:.2} treble {:.2} loud {:.2}", levels[0], levels[1], levels[2], levels[3]);
+    }
+}
+
+/// --to <host:port> (repeatable) replaces the default targets.
+fn targets(args: &[String]) -> Vec<String> {
+    let t: Vec<String> = args.windows(2).filter(|w| w[0] == "--to").map(|w| w[1].clone()).collect();
+    // The subnet broadcast reaches the LAN; loopback reaches the Flux on this machine.
+    if t.is_empty() { vec![format!("255.255.255.255:{PORT}"), format!("127.0.0.1:{PORT}")] } else { t }
 }
 
 #[cfg(windows)]
@@ -108,11 +162,8 @@ fn capture(pid: u32, sock: &UdpSocket, targets: &[String]) -> Result<(), Box<dyn
     client.start_stream()?;
     eprintln!("capturing Spotify process tree {pid}");
 
-    let mut analyzer = Analyzer::new();
+    let mut feeder = Feeder::new();
     let mut bytes: VecDeque<u8> = VecDeque::new();
-    let mut mono: VecDeque<f32> = VecDeque::from(vec![0.0; FFT_SIZE]);
-    let (mut pending, mut hop_sq) = (0usize, 0.0f32);
-    let mut last_sound = Instant::now() - Duration::from_secs(10);
     let (mut last_check, mut last_print) = (Instant::now(), Instant::now());
     loop {
         if event.wait_for_event(200).is_ok() {
@@ -124,30 +175,8 @@ fn capture(pid: u32, sock: &UdpSocket, targets: &[String]) -> Result<(), Box<dyn
             let mut f = [0u8; 8];
             f.iter_mut().for_each(|b| *b = bytes.pop_front().unwrap());
             let s = 0.5 * (f32::from_le_bytes(f[..4].try_into().unwrap()) + f32::from_le_bytes(f[4..].try_into().unwrap()));
-            mono.pop_front();
-            mono.push_back(s);
-            hop_sq += s * s;
-            pending += 1;
-            if pending < HOP {
-                continue;
-            }
-            let rms = (hop_sq / HOP as f32).sqrt();
-            (pending, hop_sq) = (0, 0.0);
-            if rms > 1e-4 {
-                last_sound = Instant::now();
-            }
-            let levels = analyzer.levels(mono.make_contiguous(), rms);
-            // Paused or silent for a second: stop sending, so the clients ease back to calm Flux.
-            if last_sound.elapsed() < Duration::from_secs(1) {
-                let mut pkt = MAGIC.to_vec();
-                levels.iter().for_each(|l| pkt.extend_from_slice(&l.to_le_bytes()));
-                for t in targets {
-                    let _ = sock.send_to(&pkt, t);
-                }
-                if last_print.elapsed() > Duration::from_secs(1) {
-                    last_print = Instant::now();
-                    eprintln!("bass {:.2} mid {:.2} treble {:.2} loud {:.2}", levels[0], levels[1], levels[2], levels[3]);
-                }
+            if let Some(levels) = feeder.push(s) {
+                send(sock, targets, levels, &mut last_print);
             }
         }
         if last_check.elapsed() > Duration::from_secs(2) {
@@ -164,12 +193,7 @@ fn capture(pid: u32, sock: &UdpSocket, targets: &[String]) -> Result<(), Box<dyn
 fn main() {
     // --to <host:port> (repeatable) replaces the default targets; --process <exe> picks another app.
     let args: Vec<String> = std::env::args().collect();
-    let mut targets: Vec<String> =
-        args.windows(2).filter(|w| w[0] == "--to").map(|w| w[1].clone()).collect();
-    if targets.is_empty() {
-        // The subnet broadcast reaches the LAN; loopback reaches the Flux window on this PC.
-        targets = vec![format!("255.255.255.255:{PORT}"), format!("127.0.0.1:{PORT}")];
-    }
+    let targets = targets(&args);
     let exe = args.windows(2).find(|w| w[0] == "--process").map_or("Spotify.exe".into(), |w| w[1].clone());
 
     let sock = UdpSocket::bind("0.0.0.0:0").expect("udp socket");
@@ -191,7 +215,35 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("flux-listener runs on Windows only (process loopback capture)");
+    use std::io::Read;
+    let targets = targets(&std::env::args().collect::<Vec<_>>());
+    let sock = UdpSocket::bind("0.0.0.0:0").expect("udp socket");
+    sock.set_broadcast(true).expect("broadcast");
+    eprintln!("flux-listener: the default output's monitor -> {targets:?}");
+    loop {
+        // parec works on PulseAudio and on PipeWire (pipewire-pulse); it follows the default output as it changes.
+        let child = std::process::Command::new("parec")
+            .args(["-d", "@DEFAULT_MONITOR@", "--format=float32le", "--rate=48000", "--channels=2", "--latency-msec=20"])
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        match child {
+            Ok(mut c) => {
+                let mut out = c.stdout.take().unwrap();
+                let (mut feeder, mut last_print, mut f) = (Feeder::new(), Instant::now(), [0u8; 8]);
+                while out.read_exact(&mut f).is_ok() {
+                    let s = 0.5 * (f32::from_le_bytes(f[..4].try_into().unwrap()) + f32::from_le_bytes(f[4..].try_into().unwrap()));
+                    if let Some(levels) = feeder.push(s) {
+                        send(&sock, &targets, levels, &mut last_print);
+                    }
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+                eprintln!("parec stopped; again in 2 s");
+            }
+            Err(e) => eprintln!("can't run parec ({e}); again in 2 s"),
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 #[cfg(test)]
@@ -200,6 +252,13 @@ mod tests {
 
     fn tone(hz: f32) -> Vec<f32> {
         (0..FFT_SIZE).map(|i| (std::f32::consts::TAU * hz * i as f32 / RATE as f32).sin()).collect()
+    }
+
+    #[test]
+    fn feeder_sends_while_there_is_sound_only() {
+        let mut f = Feeder::new();
+        assert_eq!((0..HOP * 3).filter_map(|_| f.push(0.0)).count(), 0);
+        assert_eq!((0..HOP * 3).filter_map(|i| f.push((i as f32 * 0.05).sin())).count(), 3);
     }
 
     #[test]

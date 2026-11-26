@@ -12,10 +12,13 @@ stops, Flux eases back to its calm self.
 
 ## Parts
 
-- `flux-listener` (Windows): captures Spotify, runs an FFT, sends bass / mid / treble / loudness about 60 times a
-  second as UDP broadcast on port 47777. Stops sending when Spotify is paused. Follows Spotify across restarts.
-  Options: `--to host:port` (repeatable; default `255.255.255.255:47777` and `127.0.0.1:47777`),
-  `--process Other.exe` to listen to another app.
+- `flux-listener`: runs an FFT, sends bass / mid / treble / loudness about 60 times a second as UDP broadcast on
+  port 47777, and stops sending in silence.
+  - Windows: captures only Spotify and follows it across restarts; `--process Other.exe` listens to another app.
+  - Linux: captures whatever the default output plays (its PipeWire/PulseAudio monitor, through `parec`).
+  - `--to host:port` (repeatable; default `255.255.255.255:47777` and `127.0.0.1:47777`).
+- Several senders at once: every Flux follows the one that started playing last; when it stops, the one still
+  playing takes over.
 - `flux-music` (Windows, Linux): the Flux that listens.
   - Windows window: never takes focus (a fullscreen game on another monitor stays fullscreen), 60 fps cap,
     **Low power** (30 fps, lighter simulation), right-click menu: Always on top, Borderless, Low power,

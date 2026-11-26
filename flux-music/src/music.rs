@@ -1,17 +1,47 @@
-//! Levels from flux-listener (UDP) eased into Flux's three music knobs.
+//! Levels from every Flux Music sender (UDP) eased into Flux's three music knobs. With several senders (the PC's
+//! listener, a Raspberry Pi's, Android devices), the one that started playing last wins.
 
-use std::net::UdpSocket;
+use std::collections::HashMap;
+use std::net::{IpAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 47777;
 const MAGIC: &[u8; 4] = b"FXM1";
 /// With no packets for this long, Flux eases back to calm.
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// A sender quiet this long gives way to one still playing.
+const FRESH: Duration = Duration::from_millis(500);
+/// A sender back after this long counts as starting again.
+const GAP: Duration = Duration::from_secs(1);
+
+struct Src {
+    started: Instant,
+    last: Instant,
+    levels: [f32; 4], // bass, mid, treble, loudness
+}
+
+/// Every sender seen, by address; `pick` follows the one that started playing last.
+#[derive(Default)]
+pub struct Sources(HashMap<IpAddr, Src>);
+
+impl Sources {
+    pub fn add(&mut self, from: IpAddr, levels: [f32; 4], now: Instant) {
+        match self.0.get_mut(&from) {
+            Some(s) if now.duration_since(s.last) <= GAP => (s.last, s.levels) = (now, levels),
+            _ => drop(self.0.insert(from, Src { started: now, last: now, levels })),
+        }
+    }
+
+    pub fn pick(&mut self, now: Instant) -> Option<[f32; 4]> {
+        self.0.retain(|_, s| now.duration_since(s.last) < TIMEOUT);
+        let fresh = self.0.values().filter(|s| now.duration_since(s.last) < FRESH).max_by_key(|s| s.started);
+        fresh.or_else(|| self.0.values().max_by_key(|s| s.started)).map(|s| s.levels)
+    }
+}
 
 pub struct Receiver {
     sock: Option<UdpSocket>,
-    levels: [f32; 4], // bass, mid, treble, loudness
-    last: Option<Instant>,
+    sources: Sources,
 }
 
 impl Receiver {
@@ -20,19 +50,18 @@ impl Receiver {
         if let Err(e) = &sock {
             log::error!("music: cannot listen on UDP {PORT}: {e}");
         }
-        Receiver { sock: sock.ok(), levels: [0.0; 4], last: None }
+        Receiver { sock: sock.ok(), sources: Sources::default() }
     }
 
     /// Drains the socket and returns the newest levels, or None when the music has gone quiet.
     pub fn poll(&mut self) -> Option<[f32; 4]> {
         let mut buf = [0u8; 64];
-        while let Some(Ok(n)) = self.sock.as_ref().map(|s| s.recv(&mut buf)) {
+        while let Some(Ok((n, from))) = self.sock.as_ref().map(|s| s.recv_from(&mut buf)) {
             if let Some(l) = parse(&buf[..n]) {
-                self.levels = l;
-                self.last = Some(Instant::now());
+                self.sources.add(from.ip(), l, Instant::now());
             }
         }
-        self.last.filter(|t| t.elapsed() < TIMEOUT).map(|_| self.levels)
+        self.sources.pick(Instant::now())
     }
 }
 
@@ -126,6 +155,29 @@ impl Reactor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sender_that_started_last_wins() {
+        let (pc, tv): (IpAddr, IpAddr) = ("10.0.0.2".parse().unwrap(), "10.0.0.40".parse().unwrap());
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut s = Sources::default();
+        s.add(pc, [0.1; 4], at(0));
+        assert_eq!(s.pick(at(10)), Some([0.1; 4]));
+        // The TV starts while the PC still plays: the TV wins, and keeps winning.
+        for ms in (100..3000).step_by(50) {
+            s.add(pc, [0.1; 4], at(ms));
+            s.add(tv, [0.9; 4], at(ms + 1));
+            assert_eq!(s.pick(at(ms + 2)), Some([0.9; 4]));
+        }
+        // The TV stops: after a short wait the PC takes over again, without a calm gap.
+        s.add(pc, [0.1; 4], at(3200));
+        assert_eq!(s.pick(at(3200)), Some([0.9; 4]));
+        s.add(pc, [0.1; 4], at(3600));
+        assert_eq!(s.pick(at(3600)), Some([0.1; 4]));
+        // Everyone quiet for TIMEOUT: calm Flux.
+        assert_eq!(s.pick(at(6000)), None);
+    }
 
     #[test]
     fn parses_listener_packets_only() {
