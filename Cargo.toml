@@ -6,7 +6,7 @@ members = [
   "flux-wasm",
   "flux-gl/flux",
   "flux-gl/flux-desktop",
-  "flux-gl/flux-wasm", "flux-listener", "flux-music", "flux-saver-mac",
+  "flux-gl/flux-wasm", "flux-listener", "flux-music", "flux-saver-mac", "projectm-music",
 ]
 
 [workspace.package]

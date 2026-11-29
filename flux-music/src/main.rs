@@ -3,6 +3,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod music;
+#[path = "../../projectm-music/src/sync.rs"]
+#[allow(dead_code)]
+mod follow_sync;
 mod prefs;
 #[cfg(windows)]
 mod win;
@@ -91,6 +94,9 @@ struct FluxApp {
     start: Instant,
     prefs: Prefs,
     receiver: music::Receiver,
+    /// Follow (projectM's follow.txt): a leading device opening projectM makes this Flux Music switch to it.
+    follow_sync: follow_sync::Sync,
+    last_follow_check: Instant,
     reactor: music::Reactor,
     music_on: bool,
     last_frame: Instant,
@@ -131,6 +137,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         start: Instant::now(),
         prefs: Prefs::load(),
         receiver: music::Receiver::new(),
+        follow_sync: follow_sync::Sync::new(std::process::id() ^ 0x5f17),
+        last_follow_check: Instant::now() - Duration::from_secs(10),
         reactor: music::Reactor::new(),
         music_on: false,
         last_frame: Instant::now(),
@@ -426,6 +434,24 @@ impl ApplicationHandler for FluxApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Follow covers the visual: announce Flux Music when leading; switch to projectM when the leader does.
+        self.follow_sync.poll();
+        let asked = std::mem::take(&mut self.follow_sync.asked);
+        if self.last_follow_check.elapsed() > Duration::from_secs(2) || asked {
+            let first = self.last_follow_check.elapsed() > Duration::from_secs(5);
+            self.last_follow_check = Instant::now();
+            if !follow_sync::follow_setting() && (first || asked) {
+                self.follow_sync.announce_app("flux_music");
+            }
+        }
+        if let Some(app) = self.follow_sync.app.take() {
+            // Not the Windows screensaver (FluxMusic.scr /s); on the Pi, Flux Music always runs in its full-screen mode.
+            let switchable = !(cfg!(windows) && self.saver);
+            if switchable && app == "projectm" && follow_sync::follow_setting() && follow_sync::launch("projectm") {
+                event_loop.exit();
+                return;
+            }
+        }
         #[cfg(windows)]
         if !self.saver {
             if let Some(cmd) = self.hotkeys.poll() {

@@ -925,9 +925,11 @@ version = "7.2.1"
 dependencies = [
  "env_logger",
  "flux",
+ "image",
  "log",
  "pollster",
  "raw-window-handle",
+ "socket2",
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
@@ -2421,6 +2423,22 @@ checksum = "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb"
 dependencies = [
  "quote",
  "syn",
+]
+
+[[package]]
+name = "projectm-music"
+version = "7.2.1"
+dependencies = [
+ "env_logger",
+ "glutin",
+ "glutin-winit",
+ "image",
+ "log",
+ "raw-window-handle",
+ "socket2",
+ "wasapi",
+ "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]

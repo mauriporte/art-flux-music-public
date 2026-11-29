@@ -1,0 +1,28 @@
+[package]
+name = "projectm-music"
+version.workspace = true
+description = "projectM (MilkDrop) fed by the Flux Music wave packets on the LAN"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "projectm-music"
+path = "src/main.rs"
+
+[[bin]]
+name = "projectm-scr"
+path = "src/scr.rs"
+
+[dependencies]
+glutin.workspace = true
+glutin-winit.workspace = true
+raw-window-handle.workspace = true
+winit.workspace = true
+log.workspace = true
+env_logger.workspace = true
+socket2 = { version = "0.6", features = ["all"] }
+image.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.27"
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_Globalization"] }

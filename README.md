@@ -30,12 +30,24 @@ stops, Flux eases back to its calm self.
   library (`cargo build --release -p flux-saver-mac --target x86_64-apple-darwin`, cross-builds from Windows);
   `flux-saver-mac/saver/build.sh` links it on the Mac with the Command Line Tools. The sandboxed screensaver host
   (legacyScreenSaver) may receive UDP, so it follows the beat like every other Flux. Tested on macOS 12 Monterey.
+- `projectm-music`: [projectM](https://github.com/projectM-visualizer/projectm) (MilkDrop presets) moving to the same
+  music. It hears the PC's own sound first (Windows loopback), otherwise the newest sender on the LAN: its wave packets
+  (`FXW1`), or a wave built from the four levels for senders that only send those. Starts fullscreen over every monitor;
+  Winamp-style keys (Space/H/Backspace, L lock, R random, G group, Z X C V B player, F fullscreen); preset groups in
+  `groups/`, a starting preset in `default.txt`; a calm sound keeps presets drawing in silence.
+  - Follow mode (UDP 47779): every projectM announces its preset; one set to follow shows the same (and the same lock),
+    starts on what the others show, and switches between Flux Music and projectM with the device that leads.
+  - Remote control from the same machine: UDP 127.0.0.1:47778 `next` / `prev` / `lock` / `lock on|off` /
+    `follow` / `follow on|off` / `group` / `status` (JSON answer).
+  - Needs libprojectM 4 built and installed (`PROJECTM_DIR` = its install prefix); `install-projectm.cmd` installs it
+    on Windows, with `projectM.scr` as a launcher for the screensaver list.
 - `flux` (library): upstream Flux plus `Flux::set_music(push, drift, brightness)` and `Flux::set_burst(x, y, strength)`.
   With all knobs at 1 and no burst it is upstream Flux exactly.
 
 ## Packet (UDP 47777)
 
-20 bytes: `FXM1`, then bass, mid, treble, loudness as little-endian `f32` in 0..1. Easy to read from anything else
+20 bytes: `FXM1`, then bass, mid, treble, loudness as little-endian `f32` in 0..1. Wave packets for projectM:
+`FXW1`, sample rate (LE `u32`), then mono LE `i16` samples. Easy to read from anything else
 (an Android screensaver, a web page through a bridge, LEDs...).
 
 ## Build
@@ -50,4 +62,4 @@ Raspberry Pi 4 (cross-compiled with [cargo-zigbuild](https://github.com/rust-cro
 
 ## Licence
 
-MIT. Flux is © 2021 Sander Melnikov (see `LICENSE`); this builds on upstream commit in `UPSTREAM_COMMIT`.
+MIT. projectM-music links libprojectM, which is LGPL-2.1 (not included here). Flux is © 2021 Sander Melnikov (see `LICENSE`); this builds on upstream commit in `UPSTREAM_COMMIT`.

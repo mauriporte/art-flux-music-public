@@ -33,9 +33,14 @@ impl Sources {
     }
 
     pub fn pick(&mut self, now: Instant) -> Option<[f32; 4]> {
+        self.winner(now).map(|ip| self.0[&ip].levels)
+    }
+
+    /// The sender to follow (projectM takes its wave packets from it).
+    pub fn winner(&mut self, now: Instant) -> Option<IpAddr> {
         self.0.retain(|_, s| now.duration_since(s.last) < TIMEOUT);
-        let fresh = self.0.values().filter(|s| now.duration_since(s.last) < FRESH).max_by_key(|s| s.started);
-        fresh.or_else(|| self.0.values().max_by_key(|s| s.started)).map(|s| s.levels)
+        let fresh = self.0.iter().filter(|(_, s)| now.duration_since(s.last) < FRESH).max_by_key(|(_, s)| s.started);
+        fresh.or_else(|| self.0.iter().max_by_key(|(_, s)| s.started)).map(|(ip, _)| *ip)
     }
 }
 
@@ -46,11 +51,7 @@ pub struct Receiver {
 
 impl Receiver {
     pub fn new() -> Self {
-        let sock = UdpSocket::bind(("0.0.0.0", PORT)).and_then(|s| s.set_nonblocking(true).map(|_| s));
-        if let Err(e) = &sock {
-            log::error!("music: cannot listen on UDP {PORT}: {e}");
-        }
-        Self::from_socket(sock.ok())
+        Self::from_socket(bind_shared())
     }
 
     /// A non-blocking socket bound elsewhere (the macOS screensaver binds with port reuse).
@@ -68,6 +69,22 @@ impl Receiver {
         }
         self.sources.pick(Instant::now())
     }
+}
+
+/// UDP PORT with address (and, off Windows, port) reuse, so Flux Music and projectM can listen on one machine together.
+pub fn bind_shared() -> Option<UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?;
+    let _ = s.set_reuse_address(true);
+    #[cfg(unix)]
+    let _ = s.set_reuse_port(true);
+    let addr: std::net::SocketAddr = ([0, 0, 0, 0], PORT).into();
+    if let Err(e) = s.bind(&addr.into()) {
+        log::error!("music: cannot listen on UDP {PORT}: {e}");
+        return None;
+    }
+    s.set_nonblocking(true).ok()?;
+    Some(s.into())
 }
 
 pub fn parse(pkt: &[u8]) -> Option<[f32; 4]> {
