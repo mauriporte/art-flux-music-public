@@ -26,6 +26,10 @@ stops, Flux eases back to its calm self.
   - `flux-music.exe /s`: the screensaver mode (every monitor, closes on any input); install a copy as
     `FluxMusic.scr` to pick it in Windows' screensaver settings.
   - On aarch64 Linux (Raspberry Pi 4) it runs fullscreen as a screensaver with settings light enough for the Pi.
+- `flux-saver-mac` (macOS, Intel): Flux Music as a screensaver, `FluxMusic.saver`. The Rust part is a static
+  library (`cargo build --release -p flux-saver-mac --target x86_64-apple-darwin`, cross-builds from Windows);
+  `flux-saver-mac/saver/build.sh` links it on the Mac with the Command Line Tools. The sandboxed screensaver host
+  (legacyScreenSaver) may receive UDP, so it follows the beat like every other Flux. Tested on macOS 12 Monterey.
 - `flux` (library): upstream Flux plus `Flux::set_music(push, drift, brightness)` and `Flux::set_burst(x, y, strength)`.
   With all knobs at 1 and no burst it is upstream Flux exactly.
 

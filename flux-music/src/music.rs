@@ -50,7 +50,12 @@ impl Receiver {
         if let Err(e) = &sock {
             log::error!("music: cannot listen on UDP {PORT}: {e}");
         }
-        Receiver { sock: sock.ok(), sources: Sources::default() }
+        Self::from_socket(sock.ok())
+    }
+
+    /// A non-blocking socket bound elsewhere (the macOS screensaver binds with port reuse).
+    pub fn from_socket(sock: Option<UdpSocket>) -> Self {
+        Receiver { sock, sources: Sources::default() }
     }
 
     /// Drains the socket and returns the newest levels, or None when the music has gone quiet.

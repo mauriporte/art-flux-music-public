@@ -1,0 +1,16 @@
+[package]
+name = "flux-saver-mac"
+version.workspace = true
+description = "Flux Music as a macOS screensaver: the Rust side of FluxMusic.saver"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+flux.workspace = true
+log.workspace = true
+pollster.workspace = true
+wgpu.workspace = true
+socket2 = { version = "0.6", features = ["all"] }

@@ -4,3 +4,5 @@
 local.properties
 *.local
 .token*
+/flux-saver-mac/saver/libflux_saver_mac.a
+/flux-saver-mac/saver/FluxMusic.saver/
