@@ -285,7 +285,7 @@ impl ApplicationHandler for FluxApp {
             window.set_cursor_visible(false);
         }
 
-        let instance = wgpu::Instance::default();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env()); // honours WGPU_BACKEND (e.g. dx12 where a Vulkan driver crashes)
         let surface = instance.create_surface(window.clone()).unwrap();
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
